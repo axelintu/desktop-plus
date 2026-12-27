@@ -76,12 +76,12 @@ jobs:
       RELEASE_CHANNEL: production
     steps:
       - name: Check out this fork (for the theme files)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           path: fork
 
       - name: Check out upstream release
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: ${{ env.UPSTREAM_REPO }}
           ref: ${{ env.TAG }}
@@ -123,33 +123,40 @@ jobs:
           echo "SEMVER_COMPATIBLE_VERSION=$SEMVER" >> "$GITHUB_ENV"
           echo "NODE_VERSION=$(cat .node-version)" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         working-directory: app-src
         run: |
-          corepack enable
-          yarn install --frozen-lockfile
+          # Desktop Plus moved from yarn to npm in v4; support both.
+          if [ -f package-lock.json ]; then
+            echo "PM=npm" >> "$GITHUB_ENV"
+            npm ci
+          else
+            echo "PM=yarn" >> "$GITHUB_ENV"
+            corepack enable
+            yarn install --frozen-lockfile
+          fi
         env:
           npm_config_arch: x64
           TARGET_ARCH: x64
 
       - name: Build
         working-directory: app-src
-        run: yarn build:prod
+        run: $PM run build:prod
         env:
           npm_config_arch: x64
           TARGET_ARCH: x64
 
       - name: Package
         working-directory: app-src
-        run: yarn package
+        run: $PM run package
         env:
           npm_config_arch: x64
           TARGET_ARCH: x64

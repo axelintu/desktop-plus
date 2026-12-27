@@ -61,5 +61,5 @@ run the workflow by hand and type a palette name.
 
 ```sh
 script/desktop-theme.sh source tokyo-night-storm
-corepack enable && yarn && yarn build:prod && yarn package   # output in dist/
+npm ci && npm run build:prod && npm run package   # output in dist/ (pre-v4 releases: yarn)
 ```
