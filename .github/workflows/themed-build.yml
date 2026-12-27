@@ -106,7 +106,17 @@ jobs:
           fi
 
           script/desktop-theme.sh source "$PALETTE"
-          git --no-pager diff --stat
+
+          # Palette picker (Settings > Appearance > Color palette): new files
+          # plus a small patch to two upstream files.
+          cp -r ../fork/theming/overlay/. .
+          for patch in ../fork/theming/patches/*.patch; do
+            git apply --verbose "$patch" || git apply --3way --verbose "$patch" || {
+              echo "::error::$(basename "$patch") no longer applies to $TAG; refresh it."
+              exit 1
+            }
+          done
+          git status --short
 
       - name: Compute version
         working-directory: app-src

@@ -1,3 +1,12 @@
+> [!NOTE]
+> **About this fork:** these are builds of Desktop Plus for Linux with custom
+> color palettes. Tokyo Night Storm is the default. Settings › Appearance › Color
+> palette adds One Dark, Catppuccin, Gruvbox, Nord, Dracula and more, a "follow
+> my Omarchy theme" option and loading your own palette file. New upstream
+> releases are built automatically.
+> Downloads are on [Releases](../../releases). Setup and details are in
+> **[THEMING.md](THEMING.md)**. The rest of this README is upstream's.
+
 # GH Desktop Plus
 
 This is an **up-to-date** fork of [GitHub Desktop](https://desktop.github.com) with additional features and improvements.
