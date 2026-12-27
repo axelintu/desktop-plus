@@ -22,7 +22,7 @@ Grab the `.deb` (or AppImage) from this fork's
 [Releases](../../releases) and install it:
 
 ```sh
-sudo apt install ./desktop-plus_*_amd64.deb
+sudo apt install ./DesktopPlus-*-linux-x86_64.deb
 ```
 
 If you previously added the official Desktop Plus apt repository, remove
