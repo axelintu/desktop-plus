@@ -10,6 +10,7 @@ name: Themed Linux build
 #   conflicts here.
 # - The default palette's build of the latest upstream release is also packaged
 #   for Arch and published as a signed pacman repo in the "pacman" release.
+#   The same .deb goes into a signed APT repo in the "apt" release.
 
 on:
   schedule:
@@ -50,6 +51,8 @@ jobs:
       build: ${{ steps.pick.outputs.build }}
       arch: ${{ steps.pick.outputs.arch }}
       pkgrel: ${{ steps.pick.outputs.pkgrel }}
+      apt: ${{ steps.pick.outputs.apt }}
+      aptrev: ${{ steps.pick.outputs.aptrev }}
     steps:
       - name: Find upstream release and see if it's already built
         id: pick
@@ -71,23 +74,33 @@ jobs:
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
-          # The pacman repo only carries the latest release in the default
-          # palette. A rebuild of the same version gets the next pkgrel.
+          # The package repos only carry the latest release in the default
+          # palette. A rebuild of the same version gets the next revision.
+          # last_rev <release tag> <asset name up to the revision number>
+          last_rev() {
+            gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+              --jq ".[] | select(.tag_name == \"$1\") | .assets[].name" |
+              awk -v p="$2" 'index($0, p) == 1 {
+                n = substr($0, length(p) + 1) + 0; if (n > m) m = n
+              } END { print m + 0 }'
+          }
           arch=false
+          apt=false
           if [ "$tag" = "$latest" ] && [ "$PALETTE" = "$DEFAULT_PALETTE" ]; then
-            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
-              --jq '.[] | select(.tag_name == "pacman") | .assets[].name')
-            prefix="desktop-plus-themed-bin-${tag#v}-"
-            rel=$(awk -v p="$prefix" 'index($0, p) == 1 && /\.pkg\.tar\.zst$/ {
-              split(substr($0, length(p) + 1), a, "-"); if (a[1] + 0 > m) m = a[1] + 0
-            } END { print m + 0 }' <<< "$assets")
+            rel=$(last_rev pacman "desktop-plus-themed-bin-${tag#v}-")
             if [ "$build" = true ] || [ "$rel" -eq 0 ]; then
               arch=true
               echo "pkgrel=$((rel + 1))" >> "$GITHUB_OUTPUT"
             fi
+            rev=$(last_rev apt "desktop-plus_${tag#v}-themed")
+            if [ "$build" = true ] || [ "$rev" -eq 0 ]; then
+              apt=true
+              echo "aptrev=$((rev + 1))" >> "$GITHUB_OUTPUT"
+            fi
           fi
-          echo "Arch package: $arch"
+          echo "Arch package: $arch, APT package: $apt"
           echo "arch=$arch" >> "$GITHUB_OUTPUT"
+          echo "apt=$apt" >> "$GITHUB_OUTPUT"
 
   build:
     needs: check
@@ -295,3 +308,87 @@ jobs:
               [ -e "$name" ] || gh release delete-asset pacman "$name" \
                 --repo "$GITHUB_REPOSITORY" --yes
             done
+
+  apt:
+    needs: [check, build]
+    # Also runs when the .deb was already released but the repo is missing it.
+    if: >-
+      !cancelled() && needs.check.outputs.apt == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      REV: ${{ needs.check.outputs.aptrev }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils
+
+      - name: Download the released .deb
+        run: |
+          gh release download "$TAG-$PALETTE" --repo "$GITHUB_REPOSITORY" \
+            --pattern "DesktopPlus-$TAG-linux-x86_64.deb" --dir deb
+
+      - name: Build and sign the repo
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.PACMAN_GPG_PRIVATE_KEY }}
+        run: |
+          theming/apt/build-repo.sh "${TAG#v}" "$REV" \
+            "deb/DesktopPlus-$TAG-linux-x86_64.deb" out
+
+      - name: Test installing from the repo
+        run: |
+          chmod -R a+rX out
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -e WANT="${TAG#v}+themed$REV" \
+            -v "$PWD/out:/repo:ro" \
+            -v "$PWD/theming/arch/desktop-plus-themed.asc:/etc/apt/keyrings/desktop-plus-themed.asc:ro" \
+            ubuntu:24.04 bash -euc '
+              echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/desktop-plus-themed.asc] file:/repo ./" \
+                > /etc/apt/sources.list.d/desktop-plus-themed.list
+              apt-get update
+              apt-get install -y --no-install-recommends desktop-plus
+              test "$(dpkg-query -W -f "\${Version}" desktop-plus)" = "$WANT"
+              test -x /usr/lib/desktop-plus/desktop-plus
+              test -x /usr/bin/desktop-plus
+              test -x /usr/bin/desktop-plus-cli
+            '
+
+      - name: Publish the APT repo
+        run: |
+          if ! gh release view apt --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create apt --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --latest=false \
+              --title "APT repository" \
+              --notes "Signed APT repo for Ubuntu and Debian, updated by the Themed Linux build workflow. Setup is in THEMING.md."
+          fi
+
+          # Package first, then the index that points to it, then clean up.
+          cd out
+          gh release upload apt ./*.deb --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload apt Packages Packages.gz Release Release.gpg InRelease \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view apt --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' |
+            while read -r name; do
+              [ -e "$name" ] || gh release delete-asset apt "$name" \
+                --repo "$GITHUB_REPOSITORY" --yes
+            done
+
+      - name: Test the published repo
+        run: |
+          docker run --rm -e WANT="${TAG#v}+themed$REV" \
+            -e URL="https://github.com/$GITHUB_REPOSITORY/releases/download/apt" \
+            -v "$PWD/theming/arch/desktop-plus-themed.asc:/etc/apt/keyrings/desktop-plus-themed.asc:ro" \
+            ubuntu:24.04 bash -euc '
+              apt-get update -qq
+              apt-get install -y -qq ca-certificates >/dev/null
+              echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/desktop-plus-themed.asc] $URL ./" \
+                > /etc/apt/sources.list.d/desktop-plus-themed.list
+              apt-get update
+              cd /tmp
+              apt-get download "desktop-plus=$WANT"
+              ls -l ./*.deb
+            '

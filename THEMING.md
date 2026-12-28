@@ -55,13 +55,24 @@ Releases include a `.deb` and an AppImage.
 
 **Ubuntu / Debian**
 
+The workflow publishes a signed APT repo (amd64), so the app updates with the
+rest of the system:
+
 ```sh
-sudo apt install ./DesktopPlus-*-linux-x86_64.deb
+# Remove the official repo if you have it; its newer versions would replace this build
+sudo rm -f /etc/apt/sources.list.d/desktop-plus.list
+
+sudo install -d -m 755 /etc/apt/keyrings
+sudo wget -qO /etc/apt/keyrings/desktop-plus-themed.asc https://raw.githubusercontent.com/axelintu/desktop-plus/main/theming/arch/desktop-plus-themed.asc
+sudo chmod 644 /etc/apt/keyrings/desktop-plus-themed.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/desktop-plus-themed.asc] https://github.com/axelintu/desktop-plus/releases/download/apt ./" | sudo tee /etc/apt/sources.list.d/desktop-plus-themed.list
+
+sudo apt update
+sudo apt install desktop-plus
 ```
 
-If you previously added the official Desktop Plus apt repository, remove
-`/etc/apt/sources.list.d/desktop-plus.list`. Otherwise `apt upgrade` will
-replace this build with the stock one.
+To install once without updates, download the `.deb` from a release and run
+`sudo apt install ./DesktopPlus-*-linux-x86_64.deb`.
 
 **Omarchy / Arch**
 
@@ -97,7 +108,8 @@ Then run `sudo pacman -Syu desktop-plus-themed-bin`. It replaces
 | `theming/patches/*.patch` | Three lines added to upstream files to hook the above in. |
 | `app/styles/themes/palettes/_*.scss` | Compiled-in palettes (plain CSS overrides of the dark theme). |
 | `script/desktop-theme.sh` | Chooses the compiled-in palette, or re-themes an installed copy without rebuilding. |
-| `theming/arch/` | PKGBUILD, repo script and public signing key for the pacman repo. |
+| `theming/arch/` | PKGBUILD and script for the pacman repo, and the public signing key for both repos. |
+| `theming/apt/` | Script for the APT repo. |
 | `.github/workflows/themed-build.yml` | Daily build of new upstream releases. |
 
 The workflow checks out the untouched upstream release tag and lays these files
