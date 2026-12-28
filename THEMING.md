@@ -63,8 +63,30 @@ If you previously added the official Desktop Plus apt repository, remove
 `/etc/apt/sources.list.d/desktop-plus.list`. Otherwise `apt upgrade` will
 replace this build with the stock one.
 
-**Omarchy / Arch:** use the AppImage. Upstream's README describes the
-desktop entry and `xdg-mime` line you need for sign-in to work.
+**Omarchy / Arch**
+
+The workflow also publishes a signed pacman repo, so the app updates with the
+rest of the system. Trust its key once:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/axelintu/desktop-plus/main/theming/arch/desktop-plus-themed.asc
+sudo pacman-key --add desktop-plus-themed.asc
+sudo pacman-key --lsign-key 0DB156455FF5029F1556B1C01B00A58DC2595DC0
+```
+
+Add this at the end of `/etc/pacman.conf`:
+
+```ini
+[desktop-plus-themed]
+SigLevel = Required
+Server = https://github.com/axelintu/desktop-plus/releases/download/pacman
+```
+
+Then run `sudo pacman -Syu desktop-plus-themed-bin`. It replaces
+`desktop-plus-bin` if you have it.
+
+`omarchy refresh pacman` rewrites `/etc/pacman.conf`. To keep the repo, see
+`~/.config/omarchy/hooks/pre-refresh-pacman.d/add-custom-repo.sample`.
 
 ## What's in this fork
 
@@ -75,6 +97,7 @@ desktop entry and `xdg-mime` line you need for sign-in to work.
 | `theming/patches/*.patch` | Three lines added to upstream files to hook the above in. |
 | `app/styles/themes/palettes/_*.scss` | Compiled-in palettes (plain CSS overrides of the dark theme). |
 | `script/desktop-theme.sh` | Chooses the compiled-in palette, or re-themes an installed copy without rebuilding. |
+| `theming/arch/` | PKGBUILD, repo script and public signing key for the pacman repo. |
 | `.github/workflows/themed-build.yml` | Daily build of new upstream releases. |
 
 The workflow checks out the untouched upstream release tag and lays these files

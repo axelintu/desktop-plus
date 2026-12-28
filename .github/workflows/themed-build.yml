@@ -8,6 +8,8 @@ name: Themed Linux build
 # - The palette files come from this fork's default branch and are overlaid on
 #   the untouched upstream release tag, so upstream changes never cause merge
 #   conflicts here.
+# - The default palette's build of the latest upstream release is also packaged
+#   for Arch and published as a signed pacman repo in the "pacman" release.
 
 on:
   schedule:
@@ -38,6 +40,7 @@ env:
   UPSTREAM_REPO: desktop-plus/desktop-plus
   # Override the scheduled palette with a repository variable named THEME_PALETTE.
   PALETTE: ${{ inputs.palette || vars.THEME_PALETTE || 'tokyo-night-storm' }}
+  DEFAULT_PALETTE: ${{ vars.THEME_PALETTE || 'tokyo-night-storm' }}
 
 jobs:
   check:
@@ -45,6 +48,8 @@ jobs:
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
       build: ${{ steps.pick.outputs.build }}
+      arch: ${{ steps.pick.outputs.arch }}
+      pkgrel: ${{ steps.pick.outputs.pkgrel }}
     steps:
       - name: Find upstream release and see if it's already built
         id: pick
@@ -53,19 +58,36 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           FORCE: ${{ inputs.force }}
         run: |
-          tag="$INPUT_TAG"
-          if [ -z "$tag" ]; then
-            tag=$(gh release view --repo "$UPSTREAM_REPO" --json tagName -q .tagName)
-          fi
+          latest=$(gh release view --repo "$UPSTREAM_REPO" --json tagName -q .tagName)
+          tag="${INPUT_TAG:-$latest}"
           echo "Upstream tag: $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
           if [ "$FORCE" != "true" ] && gh release view "$tag-$PALETTE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $tag-$PALETTE already exists; nothing to do."
-            echo "build=false" >> "$GITHUB_OUTPUT"
+            build=false
           else
-            echo "build=true" >> "$GITHUB_OUTPUT"
+            build=true
           fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+          # The pacman repo only carries the latest release in the default
+          # palette. A rebuild of the same version gets the next pkgrel.
+          arch=false
+          if [ "$tag" = "$latest" ] && [ "$PALETTE" = "$DEFAULT_PALETTE" ]; then
+            assets=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+              --jq '.[] | select(.tag_name == "pacman") | .assets[].name')
+            prefix="desktop-plus-themed-bin-${tag#v}-"
+            rel=$(awk -v p="$prefix" 'index($0, p) == 1 && /\.pkg\.tar\.zst$/ {
+              split(substr($0, length(p) + 1), a, "-"); if (a[1] + 0 > m) m = a[1] + 0
+            } END { print m + 0 }' <<< "$assets")
+            if [ "$build" = true ] || [ "$rel" -eq 0 ]; then
+              arch=true
+              echo "pkgrel=$((rel + 1))" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          echo "Arch package: $arch"
+          echo "arch=$arch" >> "$GITHUB_OUTPUT"
 
   build:
     needs: check
@@ -205,3 +227,70 @@ jobs:
             --target "${{ github.sha }}" \
             --title "Desktop Plus $TAG ($PALETTE)" \
             --notes "$notes"
+
+  arch:
+    needs: [check, build]
+    # Also runs when the .deb was already released but the package is missing.
+    if: >-
+      !cancelled() && needs.check.outputs.arch == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      PKGREL: ${{ needs.check.outputs.pkgrel }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git github-cli
+
+      - uses: actions/checkout@v6
+
+      - name: Download the released .deb
+        run: |
+          gh release download "$TAG-$PALETTE" --repo "$GITHUB_REPOSITORY" \
+            --pattern "DesktopPlus-$TAG-linux-x86_64.deb" --dir deb
+
+      - name: Build and sign the package and repo
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.PACMAN_GPG_PRIVATE_KEY }}
+        run: |
+          theming/arch/build-repo.sh "${TAG#v}" "$PKGREL" "$PALETTE" \
+            "deb/DesktopPlus-$TAG-linux-x86_64.deb" out
+
+      - name: Test installing from the repo
+        run: |
+          key=theming/arch/desktop-plus-themed.asc
+          fpr=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
+          pacman-key --init
+          pacman-key --add "$key"
+          pacman-key --lsign-key "$fpr"
+          cp -r out /var/tmp/repo
+          chmod -R a+rX /var/tmp/repo
+          printf '[desktop-plus-themed]\nSigLevel = Required\nServer = file:///var/tmp/repo\n' >> /etc/pacman.conf
+          pacman -Syu --noconfirm desktop-plus-themed-bin
+          test "$(pacman -Q desktop-plus-themed-bin)" = "desktop-plus-themed-bin ${TAG#v}-$PKGREL"
+          pacman -Qkk desktop-plus-themed-bin
+          test -x /opt/desktop-plus/desktop-plus
+
+      - name: Publish the pacman repo
+        run: |
+          repo=desktop-plus-themed
+          if ! gh release view pacman --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create pacman --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --latest=false \
+              --title "pacman repository" \
+              --notes "Signed pacman repo for Arch and Omarchy, updated by the Themed Linux build workflow. Setup is in THEMING.md."
+          fi
+
+          # Package first, then the database that points to it, then clean up.
+          cd out
+          gh release upload pacman ./*.pkg.tar.zst ./*.pkg.tar.zst.sig \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload pacman "$repo".db "$repo".db.sig "$repo".files "$repo".files.sig \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view pacman --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' |
+            while read -r name; do
+              [ -e "$name" ] || gh release delete-asset pacman "$name" \
+                --repo "$GITHUB_REPOSITORY" --yes
+            done

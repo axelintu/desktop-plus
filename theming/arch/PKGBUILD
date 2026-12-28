@@ -1,0 +1,41 @@
+# Repackages the .deb from the axelintu/desktop-plus fork.
+# Based on the AUR package desktop-plus-bin by Pol Rivero.
+# build-repo.sh sets _palette, pkgver, pkgrel and sha256sums_x86_64 for each release.
+
+_pkgname='desktop-plus'
+_palette='tokyo-night-storm'
+pkgname="${_pkgname}-themed-bin"
+pkgver=4.0.2.0
+pkgrel=1
+pkgdesc="Desktop Plus with a color palette setting that can follow the Omarchy theme"
+arch=('x86_64')
+url="https://github.com/axelintu/desktop-plus"
+license=('MIT')
+provides=("${_pkgname}")
+conflicts=("${_pkgname}")
+depends=('curl' 'git' 'gtk3' 'libnotify' 'libsecret' 'nspr' 'nss' 'org.freedesktop.secrets')
+optdepends=('github-cli: CLI interface for GitHub')
+options=('!debug' '!strip')
+source=("${_pkgname}.desktop" 'launch-app.sh')
+_deb="DesktopPlus-v${pkgver}-linux-x86_64.deb"
+# The local name includes pkgrel so a rebuilt release is downloaded again.
+source_x86_64=("${_pkgname}-${pkgver}-${pkgrel}.deb::${url}/releases/download/v${pkgver}-${_palette}/${_deb}")
+sha256sums=('a49191aebdf7c21d7605778e94d1490fcde9af0cb695aaf0d7f30e1214fe0c6c'
+            'ccf8e189b15a46a00363c7a40299762ef313827aa4809140f7940c5801db2e27')
+sha256sums_x86_64=('fb7166d0e9098df7defaf16dc65596d636b6ef435ffc06819237b936e9103fe4')
+
+package() {
+    local install_dir="$pkgdir/opt/${_pkgname}"
+
+    tar -xf data.tar.* -C "$pkgdir"
+
+    install -d "$pkgdir/opt"
+    mv "$pkgdir/usr/lib/${_pkgname}" "$install_dir"
+    rmdir "$pkgdir/usr/lib"
+
+    install -Dm644 "${_pkgname}.desktop" "$pkgdir/usr/share/applications/${_pkgname}.desktop"
+    install -Dm755 launch-app.sh "$pkgdir/usr/bin/${_pkgname}"
+
+    chmod +x "$install_dir/resources/app/static/desktop-plus-cli"
+    ln -sf "/opt/${_pkgname}/resources/app/static/desktop-plus-cli" "$pkgdir/usr/bin/desktop-plus-cli"
+}
