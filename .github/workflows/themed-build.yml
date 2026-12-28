@@ -270,8 +270,9 @@ jobs:
           printf '[desktop-plus-themed]\nSigLevel = Required\nServer = file:///var/tmp/repo\n' >> /etc/pacman.conf
           pacman -Syu --noconfirm desktop-plus-themed-bin
           test "$(pacman -Q desktop-plus-themed-bin)" = "desktop-plus-themed-bin ${TAG#v}-$PKGREL"
-          pacman -Qkk desktop-plus-themed-bin
           test -x /opt/desktop-plus/desktop-plus
+          test -x /usr/bin/desktop-plus
+          test -x /usr/bin/desktop-plus-cli
 
       - name: Publish the pacman repo
         run: |
