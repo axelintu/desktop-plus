@@ -11,6 +11,7 @@ name: Themed Linux build
 # - The default palette's build of the latest upstream release is also packaged
 #   for Arch and published as a signed pacman repo in the "pacman" release.
 #   The same .deb goes into a signed APT repo in the "apt" release.
+# - If any job fails, an issue is opened (or the open one gets a comment).
 
 on:
   schedule:
@@ -392,3 +393,37 @@ jobs:
               apt-get download "desktop-plus=$WANT"
               ls -l ./*.deb
             '
+
+  notify:
+    needs: [check, build, arch, apt]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Themed Linux build is failing
+          TAG: ${{ needs.check.outputs.tag }}
+          FAILED: >-
+            ${{ needs.check.result == 'failure' && 'check' || '' }}
+            ${{ needs.build.result == 'failure' && 'build' || '' }}
+            ${{ needs.arch.result == 'failure' && 'arch' || '' }}
+            ${{ needs.apt.result == 'failure' && 'apt' || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="Failed jobs: $(echo $FAILED)
+          Upstream tag: ${TAG:-unknown}
+          Trigger: $GITHUB_EVENT_NAME
+          Run: $RUN_URL"
+
+          number=$(gh issue list --state open --author 'app/github-actions' --limit 100 \
+            --json number,title --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body" \
+              --assignee "$GITHUB_REPOSITORY_OWNER"
+          fi
